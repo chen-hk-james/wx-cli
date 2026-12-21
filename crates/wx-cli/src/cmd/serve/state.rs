@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use lru::LruCache;
 use rusqlite::Connection;
@@ -37,8 +37,8 @@ pub struct AppState {
     pub worker_id: String,
     /// Shared CLI version string used by health/status surfaces.
     pub cli_version: String,
-    /// Contact name resolver (read-only after construction).
-    pub resolver: Arc<ContactResolver>,
+    /// Contact name resolver — rebuilt when contact.db changes so remark/nick/avatar stay fresh.
+    pub resolver: Arc<RwLock<Arc<ContactResolver>>>,
     /// Compiled talker-level visibility rules for this worker.
     pub visibility: Arc<VisibilityIndex>,
     /// Broadcast channel for SSE events.
@@ -83,4 +83,11 @@ pub struct AppState {
     /// Lazily initialized list of media database paths for voice lookup.
     /// Cleared on refresh so new media DBs are discovered.
     pub media_db_paths: Arc<std::sync::Mutex<Option<Vec<PathBuf>>>>,
+}
+
+impl AppState {
+    /// Snapshot the current contact resolver (cheap Arc clone under a short read lock).
+    pub fn resolver(&self) -> Arc<ContactResolver> {
+        self.resolver.read().unwrap().clone()
+    }
 }

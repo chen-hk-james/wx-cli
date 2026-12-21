@@ -44,6 +44,7 @@ impl WechatDb {
         label_map: &HashMap<String, String>,
     ) -> Result<QueryResult<Contact>, DbError> {
         let avatar_expr = self.contact_avatar_select_expr()?;
+        let type_expr = self.contact_type_select_expr()?;
         let total_rows: usize =
             self.contact_conn
                 .query_row("SELECT COUNT(*) FROM contact", [], |row| {
@@ -52,7 +53,7 @@ impl WechatDb {
 
         let sql = format!(
             "SELECT username, alias, remark, nick_name, description, extra_buffer, \
-             {avatar_expr} AS avatar_url \
+             {avatar_expr} AS avatar_url, {type_expr} AS contact_type \
              FROM contact ORDER BY username ASC LIMIT ?1 OFFSET ?2"
         );
         let mut stmt = self.contact_conn.prepare(&sql)?;
@@ -85,6 +86,7 @@ impl WechatDb {
     ) -> Result<QueryResult<Contact>, DbError> {
         let kw_lower = query.keyword.as_ref().unwrap().to_lowercase();
         let avatar_expr = self.contact_avatar_select_expr()?;
+        let type_expr = self.contact_type_select_expr()?;
 
         let total_rows: usize =
             self.contact_conn
@@ -94,7 +96,7 @@ impl WechatDb {
 
         let sql = format!(
             "SELECT username, alias, remark, nick_name, description, extra_buffer, \
-             {avatar_expr} AS avatar_url \
+             {avatar_expr} AS avatar_url, {type_expr} AS contact_type \
              FROM contact ORDER BY username ASC"
         );
         let mut stmt = self.contact_conn.prepare(&sql)?;
@@ -132,6 +134,7 @@ impl WechatDb {
         let nick_name: String = row.get::<_, String>(3).unwrap_or_default();
         let memo: Option<String> = row.get::<_, Option<String>>(4).unwrap_or(None);
         let extra_buffer: Vec<u8> = row.get::<_, Vec<u8>>(5).unwrap_or_default();
+        let contact_type: Option<i64> = row.get::<_, i64>(7).ok();
         let avatar_url: Option<String> = row
             .get::<_, Option<String>>(6)
             .unwrap_or(None)
@@ -158,6 +161,7 @@ impl WechatDb {
             phone: extra.phone,
             labels,
             avatar_url,
+            contact_type,
         })
     }
 
@@ -174,6 +178,17 @@ impl WechatDb {
             (false, true) => "NULLIF(big_head_url, '')",
             (false, false) => "NULL",
         })
+    }
+
+    /// Detect the account-type column across WeChat 4.x schema variants
+    /// (`type` on newer builds, `verify_flag` on others; 0=friend, non-zero=official/service).
+    fn contact_type_select_expr(&self) -> Result<&'static str, DbError> {
+        for col in ["type", "local_type", "verify_flag"] {
+            if decode::check_column_exists(&self.contact_conn, "contact", col)? {
+                return Ok(col);
+            }
+        }
+        Ok("NULL")
     }
 
     /// Load `contact_label` table into a HashMap<label_id, label_name>.

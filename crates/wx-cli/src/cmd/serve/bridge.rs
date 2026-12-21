@@ -158,7 +158,7 @@ async fn handle_session_event(
 
     // DB query in blocking context; returns None on DB lock failure
     let db = Arc::clone(&state.db);
-    let resolver = Arc::clone(&state.resolver);
+    let resolver = state.resolver();
     let visibility = Arc::clone(&state.visibility);
     let self_wxid = state.self_wxid.clone();
     let username = ev.username.clone();
@@ -205,7 +205,7 @@ async fn handle_session_event(
     let (last_sort_seq, messages) = apply_update(&mut bridge_state.cursors, &username, update);
 
     // Session event (always sent)
-    let mut enriched = enrich_session_event(ev, &state.self_wxid, &state.resolver);
+    let mut enriched = enrich_session_event(ev, &state.self_wxid, &state.resolver());
     // Phase 2: redact hidden sender in session summary
     project_session_sender(&mut enriched, &state.visibility);
     let session_payload = SessionPayload {
@@ -220,7 +220,7 @@ async fn handle_session_event(
     if !messages.is_empty() {
         let payload = MessagePayload {
             talker: username.clone(),
-            talker_display_name: state.resolver.display_with_id(&username),
+            talker_display_name: state.resolver().display_with_id(&username),
             messages,
             anchor_sort_seq: last_sort_seq,
         };

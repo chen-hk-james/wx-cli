@@ -17,7 +17,9 @@ use super::types::{
 use crate::version;
 use crate::OutputFormat;
 
-const START_TIMEOUT: Duration = Duration::from_secs(10);
+// 冷启动要解密全部消息数据库 + 初始化会话基线，数据量大的账号轻松超过 10s；
+// 超时杀 worker 会让上层（WeChatDesk）永远等不到服务。给到 60s。
+const START_TIMEOUT: Duration = Duration::from_secs(60);
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 fn resolve_app_paths(

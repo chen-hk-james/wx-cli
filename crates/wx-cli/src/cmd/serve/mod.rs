@@ -264,7 +264,7 @@ pub async fn cmd_serve(
         current_account,
         worker_id: worker_id.clone(),
         cli_version: version::cli_version_string(),
-        resolver: Arc::new(resolver),
+        resolver: Arc::new(std::sync::RwLock::new(Arc::new(resolver))),
         visibility: Arc::new(visibility),
         broadcast_tx,
         auth_token: token.clone(),
@@ -410,6 +410,7 @@ pub async fn cmd_serve(
             shutdown_bg.clone(),
         )
         .with_fts(bg_state.fts_conn.clone(), fts_path_for_refresh)
+        .with_resolver(Some(Arc::clone(&bg_state.resolver)))
         .with_caches(
             Some(Arc::clone(&bg_state.name2id_cache)),
             Some(Arc::clone(&bg_state.media_db_paths)),

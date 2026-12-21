@@ -264,7 +264,7 @@ pub async fn handler_sessions(
     Query(params): Query<SessionParams>,
 ) -> Result<impl IntoResponse, ServeError> {
     let db = Arc::clone(&state.db);
-    let resolver = Arc::clone(&state.resolver);
+    let resolver = state.resolver();
     let visibility = Arc::clone(&state.visibility);
     let self_wxid = state.self_wxid.clone();
     let limit = wx_db::effective_limit(params.limit);
@@ -420,7 +420,7 @@ pub async fn handler_messages(
     }
 
     let db = Arc::clone(&state.db);
-    let resolver = Arc::clone(&state.resolver);
+    let resolver = state.resolver();
     let visibility = Arc::clone(&state.visibility);
     let self_wxid = state.self_wxid.clone();
     let limit = wx_db::effective_limit(params.limit);
@@ -571,7 +571,7 @@ pub async fn handler_timeline(
         show_hidden: matches!(params.show_hidden.as_deref(), Some("1") | Some("true")),
     };
     let db = Arc::clone(&state.db);
-    let resolver = Arc::clone(&state.resolver);
+    let resolver = state.resolver();
     let visibility = Arc::clone(&state.visibility);
     let self_wxid = state.self_wxid.clone();
 
@@ -728,7 +728,7 @@ pub async fn handler_search(
     let search_start = std::time::Instant::now();
     let params = parse_search_params(raw.as_deref().unwrap_or(""), &chrono::Local::now())
         .map_err(ServeError::InvalidParam)?;
-    let resolver = Arc::clone(&state.resolver);
+    let resolver = state.resolver();
     let self_wxid = state.self_wxid.clone();
 
     // Resolve `in` / `from` names to wxids. Only this step needs the main DB lock, and only

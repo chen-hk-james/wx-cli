@@ -6,8 +6,8 @@ use rusqlite::Connection;
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use wx_context::{
-    open_fts_connection, register_mm_fts_tokenizer, DecryptProgress, DecryptRequest,
-    PersistentCache,
+    open_fts_connection, register_mm_fts_tokenizer, ContactResolver, DecryptProgress,
+    DecryptRequest, PersistentCache,
 };
 use wx_db::WechatDb;
 
@@ -43,6 +43,8 @@ pub struct RefreshTask {
     media_db_paths: Option<Arc<std::sync::Mutex<Option<Vec<PathBuf>>>>>,
     /// Cached hardlink.db connection — cleared on refresh so it is reopened lazily.
     hardlink_db_conn: Option<Arc<std::sync::Mutex<Option<Connection>>>>,
+    /// Shared contact resolver — rebuilt after contact.db is reopened.
+    resolver: Option<Arc<std::sync::RwLock<Arc<ContactResolver>>>>,
 }
 
 impl RefreshTask {
@@ -64,7 +66,17 @@ impl RefreshTask {
             name2id_cache: None,
             media_db_paths: None,
             hardlink_db_conn: None,
+            resolver: None,
         }
+    }
+
+    /// Set the shared contact resolver to rebuild when contact.db changes.
+    pub fn with_resolver(
+        mut self,
+        resolver: Option<Arc<std::sync::RwLock<Arc<ContactResolver>>>>,
+    ) -> Self {
+        self.resolver = resolver;
+        self
     }
 
     /// Set the independent FTS connection and path for refresh reopening.
@@ -122,8 +134,9 @@ impl RefreshTask {
             let cache = self.cache.clone();
             let fts_conn = self.fts_conn.clone();
             let fts_path = self.fts_path.clone();
-            let success = tokio::task::spawn_blocking(move || {
-                if let Some(cache) = cache {
+            let (ok, rebuilt) = match tokio::task::spawn_blocking(move || {
+                let mut contacts_changed = false;
+                let reopened = if let Some(cache) = cache {
                     // Decrypt-cache mode: decrypt then selective reopen
                     let modified_paths: Arc<std::sync::Mutex<Vec<String>>> =
                         Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -150,7 +163,7 @@ impl RefreshTask {
                         .execute_with_progress(&cache, progress_cb)
                     {
                         eprintln!("warn: refresh decrypt failed: {e}");
-                        return false;
+                        return (false, None);
                     }
 
                     let modified = modified_paths.lock().unwrap();
@@ -160,13 +173,13 @@ impl RefreshTask {
                         Ok(g) => g,
                         Err(e) => {
                             eprintln!("warn: refresh db lock failed: {e}");
-                            return false;
+                            return (false, None);
                         }
                     };
 
                     if let Err(e) = guard.reopen_sessions() {
                         eprintln!("warn: refresh reopen_sessions failed: {e}");
-                        return false;
+                        return (false, None);
                     }
 
                     let mut contact_reopened = false;
@@ -177,9 +190,10 @@ impl RefreshTask {
                         if rel_path.ends_with("contact/contact.db") && !contact_reopened {
                             if let Err(e) = guard.reopen_contacts() {
                                 eprintln!("warn: refresh reopen_contacts failed: {e}");
-                                return false;
+                                return (false, None);
                             }
                             contact_reopened = true;
+                            contacts_changed = true;
                         } else if is_message_shard_path(rel_path) {
                             let abs_path = decrypted_root.join(rel_path);
                             match guard.reopen_pooled_shard(&abs_path) {
@@ -192,7 +206,7 @@ impl RefreshTask {
                                 }
                                 Err(e) => {
                                     eprintln!("warn: refresh reopen_pooled_shard failed for {rel_path}: {e}");
-                                    return false;
+                                    return (false, None);
                                 }
                             }
                         } else if rel_path.ends_with("message/message_fts.db") {
@@ -203,7 +217,7 @@ impl RefreshTask {
                     if fts_changed {
                         if let Err(e) = guard.reopen_fts() {
                             eprintln!("warn: refresh reopen_fts failed: {e}");
-                            return false;
+                            return (false, None);
                         }
                         if let (Some(fts_mutex), Some(path)) = (&fts_conn, &fts_path) {
                             match open_fts_connection(path) {
@@ -238,21 +252,22 @@ impl RefreshTask {
                         Ok(g) => g,
                         Err(e) => {
                             eprintln!("warn: refresh db lock failed: {e}");
-                            return false;
+                            return (false, None);
                         }
                     };
 
                     if let Err(e) = guard.reopen_sessions() {
                         eprintln!("warn: refresh reopen_sessions failed: {e}");
-                        return false;
+                        return (false, None);
                     }
                     if let Err(e) = guard.reopen_contacts() {
                         eprintln!("warn: refresh reopen_contacts failed: {e}");
-                        return false;
+                        return (false, None);
                     }
+                    contacts_changed = true;
                     if let Err(e) = guard.reopen_all_pooled() {
                         eprintln!("warn: refresh reopen_all_pooled failed: {e}");
-                        return false;
+                        return (false, None);
                     }
 
                     // Reopen independent FTS connection
@@ -276,15 +291,29 @@ impl RefreshTask {
 
                     eprintln!("info: refresh (direct mode): all connections reopened");
                     true
-                }
-            })
-            .await;
+                };
 
-            let ok = match success {
+                // Rebuild the in-memory contact index only when contact.db was reopened.
+                let rebuilt = if reopened && contacts_changed {
+                    let guard = db.lock().ok();
+                    guard.and_then(|g| match ContactResolver::build(&g) {
+                        Ok(r) => Some(r),
+                        Err(e) => {
+                            eprintln!("warn: refresh rebuild contact resolver failed: {e}");
+                            None
+                        }
+                    })
+                } else {
+                    None
+                };
+                (reopened, rebuilt)
+            })
+            .await
+            {
                 Ok(v) => v,
                 Err(e) => {
                     eprintln!("warn: refresh task panicked: {e}");
-                    false
+                    (false, None)
                 }
             };
 
@@ -292,6 +321,11 @@ impl RefreshTask {
             if ok {
                 epoch += 1;
                 let _ = self.epoch_tx.send(epoch);
+
+                if let (Some(lock), Some(new_resolver)) = (&self.resolver, rebuilt) {
+                    *lock.write().unwrap() = Arc::new(new_resolver);
+                    eprintln!("info: refresh: contact resolver rebuilt");
+                }
 
                 // Invalidate caches that depend on reopened connections.
                 if let Some(cache) = &self.name2id_cache {

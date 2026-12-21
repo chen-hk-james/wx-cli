@@ -383,6 +383,9 @@ pub struct Contact {
     /// Preferred avatar URL from `small_head_url`, falling back to `big_head_url`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub avatar_url: Option<String>,
+    /// Raw `contact.type` column from WeChat 4.x (1=friend, 2=group, 3=official account, etc.).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contact_type: Option<i64>,
 }
 
 /// A WeChat chatroom (group chat) entry with its member list.
