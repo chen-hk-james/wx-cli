@@ -173,6 +173,7 @@ pub fn build_status_report(
         ready: state.as_ref().is_some_and(|s| s.ready),
         health: ServerHealthState::Skipped,
         cli_version: state.as_ref().map(|s| s.cli_version.clone()),
+        build_id: None,
         current_account: state.as_ref().and_then(|s| s.current_account.clone()),
         notes: Vec::new(),
     };
@@ -202,6 +203,7 @@ pub fn build_status_report(
                 report.health = ServerHealthState::Healthy;
                 report.ready = true;
                 report.cli_version = Some(health.cli_version);
+                report.build_id = health.build_id.clone();
                 report.current_account = Some(health.current_account);
             }
             Ok(health) if health.worker_id != state.worker_id => {
@@ -227,6 +229,7 @@ pub fn build_status_report(
                 report.health = ServerHealthState::NotReady;
                 report.ready = false;
                 report.cli_version = Some(health.cli_version);
+                report.build_id = health.build_id.clone();
                 report.current_account = Some(health.current_account);
                 notes.push("health probe returned ready=false".to_string());
             }
@@ -421,6 +424,9 @@ fn print_status_text(report: &ServerStatusReport) {
     );
     if let Some(version) = &report.cli_version {
         println!("CLI:         {version}");
+    }
+    if let Some(build) = &report.build_id {
+        println!("Build:       {build}");
     }
     if let Some(RuntimeAccountState { wxid, name }) = &report.current_account {
         println!("Account:     {wxid} ({name})");

@@ -53,6 +53,7 @@ pub async fn handler_health(
         ready: state.ready.load(Ordering::Acquire),
         worker_id: state.worker_id.clone(),
         cli_version: state.cli_version.clone(),
+        build_id: Some(crate::version::build_id().to_string()),
         current_account: RuntimeAccountState {
             wxid: state.current_account.wxid.clone(),
             name: state.current_account.name.clone(),
@@ -72,6 +73,7 @@ mod tests {
             ready: true,
             worker_id: "worker-123".to_string(),
             cli_version: "1.2.3 (abc1234 2026-03-25)".to_string(),
+            build_id: Some("abc1234".to_string()),
             current_account: RuntimeAccountState {
                 wxid: "wxid_me".to_string(),
                 name: "Me".to_string(),
@@ -93,6 +95,10 @@ mod tests {
         assert_eq!(
             payload.get("cli_version"),
             Some(&Value::String("1.2.3 (abc1234 2026-03-25)".to_string()))
+        );
+        assert_eq!(
+            payload.get("build_id"),
+            Some(&Value::String("abc1234".to_string()))
         );
         assert_eq!(
             payload.get("current_account").and_then(Value::as_object),

@@ -215,6 +215,10 @@ pub struct ServerHealthPayload {
     pub ready: bool,
     pub worker_id: String,
     pub cli_version: String,
+    /// 构建标识（短 sha，脏树带 `-dirty`）。供安装脚本与 App 校验磁盘二进制与
+    /// 在跑的服务是否同一份；老服务不带此字段。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_id: Option<String>,
     pub current_account: RuntimeAccountState,
     /// Optional API features this server supports (absent on older servers).
     #[serde(default)]
@@ -257,6 +261,9 @@ pub struct ServerStatusReport {
     pub ready: bool,
     pub health: ServerHealthState,
     pub cli_version: Option<String>,
+    /// 在跑的那个 worker 的构建标识（老服务不带此字段）。与本地二进制的 build_id
+    /// 不一致，说明磁盘上换了二进制但服务还是旧进程。
+    pub build_id: Option<String>,
     pub current_account: Option<RuntimeAccountState>,
     pub notes: Vec<String>,
 }
